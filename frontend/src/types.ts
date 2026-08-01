@@ -1,6 +1,6 @@
 export type Specialist = "order" | "product" | "after_sales" | "clarify";
 
-export type TimelineKind = "route" | "tool_call" | "tool_result" | "fallback" | "error";
+export type TimelineKind = "memory" | "context" | "plan" | "sources" | "guardrail" | "route" | "tool_call" | "tool_result" | "observation" | "reflection" | "trace" | "fallback" | "error";
 
 export interface OrderCard {
   id: string;
@@ -12,8 +12,16 @@ export interface OrderCard {
 
 export type ChatEventType =
   | "route"
+  | "memory"
+  | "context"
+  | "plan"
+  | "sources"
+  | "guardrail"
   | "tool_call"
   | "tool_result"
+  | "observation"
+  | "reflection"
+  | "trace"
   | "answer"
   | "fallback"
   | "error"

@@ -9,6 +9,7 @@ const prompt = ref("");
 const isLoading = ref(false);
 const timeline = ref<TimelineEntry[]>([]);
 const messages = ref<ChatMessage[]>([{ role: "assistant", content: "你好，我可以查询订单、介绍商品，并判断售后资格。" }]);
+const sessionId = crypto.randomUUID();
 
 function answerText(data: Record<string, unknown>): string {
   if (typeof data.text === "string") return data.text;
@@ -35,6 +36,10 @@ async function send(): Promise<void> {
   try {
     await streamChat(content, (event) => {
       const data = event.data;
+      if (event.type === "memory" || event.type === "context" || event.type === "plan" || event.type === "sources" || event.type === "guardrail" || event.type === "observation" || event.type === "reflection" || event.type === "trace") {
+        const source = Array.isArray(data.items) ? (data.items[0] as Record<string, unknown>) : undefined;
+        timeline.value.push({ kind: event.type, label: event.type === "memory" ? "会话记忆" : event.type === "context" ? "上下文包" : event.type === "plan" ? "执行计划" : event.type === "sources" ? "知识依据" : event.type === "guardrail" ? "安全校验" : event.type === "trace" ? "执行 Trace" : event.type === "observation" ? "工具观察" : "结果校验", detail: String(source?.source ?? data.summary ?? data.goal ?? data.reason ?? data.status ?? `步骤：${String(data.steps ?? "")}`) });
+      }
       if (event.type === "route") {
         timeline.value.push({
           kind: "route",
@@ -83,7 +88,7 @@ async function send(): Promise<void> {
         messages.value.push({ role: "assistant", content: String(data.message ?? "抱歉，暂时无法处理，请稍后重试。") });
       }
       if (event.type === "answer") messages.value.push({ role: "assistant", content: answerText(data) });
-    });
+    }, sessionId);
   } catch (error) {
     messages.value.push({ role: "assistant", content: error instanceof Error ? error.message : "服务暂时不可用。" });
   } finally {

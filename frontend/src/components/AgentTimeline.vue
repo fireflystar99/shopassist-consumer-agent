@@ -4,9 +4,17 @@ import type { TimelineEntry } from "../types";
 defineProps<{ entries: TimelineEntry[] }>();
 
 const KIND_LABEL: Record<string, string> = {
+  memory: "记忆",
+  context: "上下文",
+  plan: "计划",
+  sources: "知识依据",
+  guardrail: "安全校验",
   route: "路由",
   tool_call: "工具调用",
   tool_result: "工具结果",
+  observation: "观察",
+  reflection: "反思校验",
+  trace: "Trace",
   fallback: "回退",
   error: "错误",
 };

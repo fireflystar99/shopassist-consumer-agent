@@ -1,6 +1,21 @@
 import { mount } from "@vue/test-utils";
 import AgentTimeline from "./AgentTimeline.vue";
 
+it("展示记忆、计划与反思步骤", () => {
+  const wrapper = mount(AgentTimeline, { props: { entries: [
+    { kind: "memory", label: "会话记忆", detail: "当前订单：A1001" },
+    { kind: "plan", label: "执行计划", detail: "售后" },
+    { kind: "reflection", label: "结果校验", detail: "已校验" },
+    { kind: "sources", label: "知识依据", detail: "售后服务规则 v1.0" },
+    { kind: "guardrail", label: "安全校验", detail: "通过" },
+  ] } });
+  expect(wrapper.text()).toContain("记忆");
+  expect(wrapper.text()).toContain("计划");
+  expect(wrapper.text()).toContain("反思校验");
+  expect(wrapper.text()).toContain("知识依据");
+  expect(wrapper.text()).toContain("安全校验");
+});
+
 it("渲染路由与工具调用条目", () => {
   const wrapper = mount(AgentTimeline, {
     props: {

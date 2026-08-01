@@ -1,4 +1,6 @@
 import json
+import re
+from time import perf_counter
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -13,6 +15,11 @@ from app.agents.demo import make_demo_model
 from app.agents.order_agent import build_order_agent
 from app.agents.product_agent import build_product_agent
 from app.agents.support import LocalSupportService
+from app.agents.memory import memory_store
+from app.agents.orchestration import build_task_plan
+from app.agents.knowledge import KnowledgeBase
+from app.agents.guardrails import validate_response
+from app.agents.context import ContextManager
 from app.agents.supervisor import build_supervisor_agent
 from app.config import ModelRuntime, build_runtime
 from app.data.demo_repository import DemoRepository
@@ -25,6 +32,7 @@ router = APIRouter(prefix="/api/chat", tags=["客服"])
 class ChatRequest(BaseModel):
     user_id: str = Field(min_length=1)
     message: str = Field(min_length=1, max_length=500)
+    session_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 def encode_event(event: str, data: dict[str, object]) -> str:
@@ -61,6 +69,7 @@ async def _flow(
     agent_set: AgentSet,
     mode: str,
     request: ChatRequest,
+    emit_done: bool = True,
 ) -> AsyncIterator[str]:
     route_result = await agent_set.supervisor.run(request.message)
     route = route_result.output
@@ -101,12 +110,56 @@ async def _flow(
     if isinstance(answer_obj, AfterSalesDecision):
         answer_data["decision"] = answer_obj.model_dump()
     yield encode_event("answer", answer_data)
-    yield encode_event("done", {})
+    if emit_done:
+        yield encode_event("done", {})
 
 
 async def support_events(request: ChatRequest) -> AsyncIterator[str]:
     repository = DemoRepository()
     runtime = build_runtime()
+    if request.session_id:
+        started = perf_counter()
+        memory_store.record_user_message(request.session_id, request.message)
+        context = memory_store.context_for(request.session_id, request.message)
+        plan = build_task_plan(request.message, context.active_order_id)
+        yield encode_event("memory", {"summary": context.summary, "active_order_id": context.active_order_id})
+        yield encode_event("plan", {"goal": plan.goal, "tasks": [task.specialist for task in plan.tasks], "max_steps": 6})
+        try:
+            agent_set = build_agent_set(runtime, repository, request.user_id)
+            completed: list[str] = []
+            for task in plan.tasks:
+                sources = KnowledgeBase().search(task.message)
+                sources_emitted = False
+                context = ContextManager(memory_store).for_specialist(request.session_id, task.specialist, task.message)
+                contextual_message = f"{task.message}\n\n[相关上下文]\n{context.prompt}"
+                task_request = request.model_copy(update={"message": contextual_message})
+                async for chunk in _flow(agent_set, runtime.mode, task_request, emit_done=False):
+                    yield chunk
+                    if chunk.startswith("event: route"):
+                        yield encode_event("context", {"specialist": task.specialist, "summary": context.prompt, "history_count": context.history_count, "truncated": context.truncated})
+                    if chunk.startswith("event: route") and sources and not sources_emitted:
+                        yield encode_event("sources", {"items": [{"source": hit.source, "content": hit.content} for hit in sources]})
+                        sources_emitted = True
+                    if chunk.startswith("event: tool_result"):
+                        yield encode_event("observation", {"task": task.specialist, "status": "已获得工具结果，继续决策"})
+                    if chunk.startswith("event: answer"):
+                        guardrail = validate_response(chunk, len(sources) + 1)
+                        yield encode_event("guardrail", {"safe": guardrail.safe, "reason": guardrail.reason})
+                        yield encode_event("reflection", {"task": task.specialist, "status": "结论已由受控工具结果校验" if guardrail.safe else guardrail.reason})
+                order_match = re.search(r"\bA\d{4}\b", task.message, re.I)
+                if order_match:
+                    memory_store.record_order(request.session_id, order_match.group(0))
+                if task.specialist == "product":
+                    memory_store.record_product(request.session_id, "智能门锁 Pro")
+                completed.append(task.specialist)
+            yield encode_event("trace", {"session_id": request.session_id, "tasks": completed, "steps": len(completed), "elapsed_ms": round((perf_counter() - started) * 1000, 1)})
+            yield encode_event("done", {})
+            return
+        except Exception:
+            # Keep the original fallback contract for enhanced sessions too.
+            yield encode_event("error", {"message": "本轮协作未完成，请重试。"})
+            yield encode_event("done", {})
+            return
     try:
         agent_set = build_agent_set(runtime, repository, request.user_id)
         async for chunk in _flow(agent_set, runtime.mode, request):
